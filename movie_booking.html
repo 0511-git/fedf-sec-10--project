@@ -1,0 +1,2063 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>The Showtime Booking</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Use Inter Font -->
+    <style>
+        body { font-family: 'Inter', sans-serif; }
+        .seat {
+            transition: transform 0.1s, background-color 0.1s;
+        }
+        .seat:not(.occupied):hover {
+            transform: scale(1.1);
+        }
+        /* Custom scrollbar style for the movie list */
+        .movie-scroll-container::-webkit-scrollbar {
+            height: 8px;
+        }
+        .movie-scroll-container::-webkit-scrollbar-thumb {
+            background-color: #a78bfa; /* indigo-300 */
+            border-radius: 4px;
+        }
+        .movie-scroll-container::-webkit-scrollbar-track {
+            background-color: #eef2ff; /* indigo-50 */
+        }
+        .payment-option-card {
+            transition: all 0.2s, box-shadow 0.2s;
+            cursor: pointer;
+        }
+        .payment-option-card:hover {
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+        }
+        .payment-option-card.active {
+            border-color: #4f46e5; /* indigo-600 */
+            box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.4);
+            transform: translateY(-2px);
+        }
+        .mood-card {
+            transition: all 0.2s;
+            cursor: pointer;
+        }
+        .mood-card:hover {
+            transform: translateY(-4px);
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
+        }
+        /* Spinner for loading */
+        .loader {
+            border: 4px solid #f3f3f3;
+            border-top: 4px solid #4f46e5;
+            border-radius: 50%;
+            width: 30px;
+            height: 30px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body class="bg-gray-50 min-h-screen">
+    <header class="bg-white shadow-md sticky top-0 z-10">
+        <div class="max-w-4xl mx-auto p-4 flex justify-between items-center">
+            <h1 class="text-2xl font-bold text-indigo-700">The Showtime</h1>
+            <div class="flex items-center space-x-4">
+                <button id="history-btn" class="text-sm text-indigo-600 hover:text-indigo-800 font-medium hidden">
+                    Order History
+                </button>
+                <button id="logout-btn" class="text-sm text-red-500 hover:text-red-700 font-medium hidden">Logout</button>
+            </div>
+        </div>
+    </header>
+
+    <main class="max-w-4xl mx-auto p-4 sm:p-6">
+        <!-- Main content will be rendered here -->
+        <div id="app-container"></div>
+    </main>
+
+    <!-- Generic Modal for Messages -->
+    <div id="generic-modal" class="fixed inset-0 bg-gray-900 bg-opacity-75 hidden items-center justify-center p-4 z-[99]">
+        <div class="bg-white p-6 rounded-xl shadow-2xl max-w-lg w-full transform transition-all scale-100 duration-300">
+            <h3 id="modal-title" class="text-2xl font-bold mb-4 text-indigo-700"></h3>
+            <div id="modal-content" class="mb-6 text-gray-700"></div>
+            <button id="modal-close-btn" class="w-full bg-indigo-600 text-white font-medium py-2 rounded-lg hover:bg-indigo-700 transition duration-150">Close</button>
+        </div>
+    </div>
+
+    <!-- Firebase SDK Imports -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, addDoc, onSnapshot, collection, query, serverTimestamp, setLogLevel, getDocs, where, limit, orderBy } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Global Firebase and App Variables
+        let db, auth, userId = null;
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-cinema-booking-app';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : null;
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+        const apiKey = ""; // API key for Gemini API (will be provided by the canvas environment)
+        
+        // --- CURRENCY CONSTANTS ---
+        const CURRENCY_SYMBOL = '₹';
+        
+        // --- CORE APPLICATION DATA ---
+        
+        // Mock Data - Prices are now defined directly in Indian Rupees (INR)
+        const mockMovies = [
+            { id: '1', title: 'Radhe Shyam', genre: 'Drama, Romantic, Thriller', duration: '2h 20m', basePrice: 15.00, color: 'DC2626', rating: '8.5/10', votes: '8.1K+', releaseDate: '21 Oct, 2025', description: 'A passionate story of love, obsession, and inevitable heartbreak set against the backdrop of a thrilling mystery.', tags: ['drama', 'romantic', 'thriller', 'emotional'], imgUrl: 'radhe shyam.jpg' },
+            { id: '2', title: 'Varsham', genre: 'Action/Romantic', duration: '2h 10m', basePrice: 12.00, color: 'CA8A04', rating: '9.1/10', votes: '14.3K+', releaseDate: '15 Nov, 2025', description: 'A raw action thriller that follows a retired operative pulled back into a high-stakes mission, complicated by an unexpected reconnection with a past love.', tags: ['action', 'romantic', 'thriller', 'exciting'], imgUrl: 'varsham.jpg' },
+            { id: '3', title: 'Bujjigadu', genre: 'Comedy/Horror/Romantic', duration: '2h 30m', basePrice: 14.50, color: '4338CA', rating: '8.6/10', votes: '22.4K+', releaseDate: '01 Dec, 2025', description: 'What starts as a joke among friends turns into a chilling mystery when they accidentally unleash an ancient spirit during a weekend getaway.', tags: ['comedy', 'horror', 'mystery', 'exciting'], imgUrl: 'bujjigadu.jpg' },
+            { id: '4', title: 'Darling', genre: 'Action/Comedy/Romantic', duration: '1h 50m', basePrice: 10.00, color: '991B1B', rating: '7.9/10', votes: '52.7K+', releaseDate: '05 Jan, 2026', description: 'The story of a carefree guy caught in a web of trouble after a drunken night out, blending hilarious misadventures with unexpected acts of heroism.', tags: ['action', 'comedy', 'light-hearted', 'fun'], imgUrl: 'Darling_(2010)_poster.jpg' },
+            { id: '5', title: 'Salaar', genre: 'Action/Crime/Romantic', duration: '2h 05m', basePrice: 13.50, color: '1F2937', rating: '9.1/10', votes: '18.4K+', releaseDate: '10 Feb, 2026', description: 'An action-packed crime drama set in a dystopian future where a lone vigilante fights a corrupt system to protect the last remaining free city.', tags: ['action', 'crime', 'dystopian', 'intense'], imgUrl: 'salaar_.jpg' },
+        ];
+        
+        // Mock data for Private Theatre Halls - COST ADJUSTED TO 5000
+        const mockPrivateHalls = [
+            { id: 'P1', name: 'The Sapphire Lounge', capacity: 15, basePrice: 5000, amenities: ['VIP Seating', 'Personal Butler', '80" Screen'] },
+            { id: 'P2', name: 'The Velvet Screen', capacity: 25, basePrice: 5000, amenities: ['Reclining Seats', 'Dolby Atmos', 'Game Console'] },
+            { id: 'P3', name: 'The Intimate Pod', capacity: 8, basePrice: 5000, amenities: ['Sofa Seating', 'Free Popcorn'] },
+        ];
+
+
+        // MOOD OPTIONS
+        const MOODS = [
+            { id: 'happy', name: 'Fun & Happy 😄', prompt: 'I feel joyful and energetic. Recommend a fun, light-hearted, or comedy film from the list.', color: 'yellow-500', iconPath: 'M14.828 14.828a4 4 0 01-5.656 0M9 10h.01M15 10h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z' },
+            { id: 'romantic', name: 'Romantic 💖', prompt: 'I want to feel a connection. Recommend a strong romantic story, a deep emotional film, or a classic drama from the list.', color: 'pink-500', iconPath: 'M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z' },
+            { id: 'action', name: 'Action & Thrill 💥', prompt: 'I want high energy and excitement. Recommend a fast-paced action movie or a high-stakes crime drama from the list.', color: 'red-600', iconPath: 'M13 10V3L4 14h7v7l9-11h-7z' },
+            { id: 'thriller', name: 'Suspense & Mystery 🕵️', prompt: 'I want to be on the edge of my seat. Recommend an intense thriller, a gripping mystery, or a suspenseful drama from the list.', color: 'indigo-500', iconPath: 'M15 12a3 3 0 11-6 0 3 3 0 016 0zM12 20.73V21m-8-9H3m18 0h-1m-4.59-4.59l-.707.707M8.343 6.343l-.707-.707M17.657 16.657l-.707-.707M6.343 17.657l-.707.707M12 3.27V3' },
+            { id: 'horror', name: 'Horror & Scary 👻', prompt: 'I want to be scared. Recommend the most frightening or mysterious horror film or dark thriller from the list.', color: 'purple-600', iconPath: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h.01m-4 0h.01m-.75 4h5.5' },
+            { id: 'angry', name: 'Intense Drama 😠', prompt: 'I feel angry or want to see conflict resolved. Recommend a powerful, serious drama or crime film with intense character conflict from the list.', color: 'gray-700', iconPath: 'M9.172 16.172a4 4 0 015.656 0M10 10h.01M16 10h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z' }
+        ];
+
+        const mockShowtimes = [
+            // Times for Radhe Shyam (id: 1) for today's date (SAT 25 OCT)
+            { id: '1-0', movieId: '1', time: '07:20 PM', date: 'SAT 25 OCT', theater: 'AMB Cinemas: Gachibowli', format: 'BARCO FLAGSHIP LASER' },
+            { id: '1-1', movieId: '1', time: '10:40 PM', date: 'SAT 25 OCT', theater: 'AMB Cinemas: Gachibowli', format: 'BARCO FLAGSHIP LASER' },
+            
+            { id: '1-2', movieId: '1', time: '06:00 PM', date: 'FRI 24 OCT', theater: 'Prasads Multiplex: Hyderabad', format: '' },
+            
+            { id: '1-8', movieId: '1', time: '05:05 PM', date: 'THU 23 OCT', theater: 'Aparna Cinemas: Nallagandla', format: '4K LASER ATMOS' },
+            
+            // Other movie showtimes
+            { id: '2-0', movieId: '2', time: '4:00 PM', date: 'SAT 25 OCT', theater: 'Premium Hall 1', format: '' },
+            { id: '3-0', movieId: '3', time: '7:00 PM', date: 'SAT 25 OCT', theater: 'Asian Cinemas', format: '4D' },
+            { id: '4-0', movieId: '4', time: '1:30 PM', date: 'SAT 25 OCT', theater: 'PVR Nexus Mall', format: '' },
+            { id: '5-0', movieId: '5', time: '9:45 PM', date: 'SAT 25 OCT', theater: 'Ganga Cinemas', format: 'IMAX' },
+
+            // Private Hall Mock Showtimes (using unique IDs and date range)
+            { id: 'P1-1900', movieId: 'P1', time: '07:00 PM', date: 'SAT 25 OCT', theater: 'The Sapphire Lounge' },
+            { id: 'P1-2200', movieId: 'P1', time: '10:00 PM', date: 'SAT 25 OCT', theater: 'The Sapphire Lounge' },
+            { id: 'P2-2000', movieId: 'P2', time: '08:00 PM', date: 'SUN 26 OCT', theater: 'The Velvet Screen' },
+
+            // Future showtime for date selector mock
+            { id: '1-11', movieId: '1', time: '09:00 PM', date: 'SUN 26 OCT', theater: 'AMB Cinemas: Gachibowli', format: 'BARCO FLAGSHIP LASER' },
+        ];
+
+        // Mock Dates updated to represent a current week
+        const mockDates = [
+            // Using placeholder dates based on the original structure (THU 25 OCT, SAT 25 OCT etc seem incorrect, fixing to sequential mock dates)
+            { day: 'THU', date: 23, month: 'OCT', fullDate: 'THU 23 OCT', selected: false },
+            { day: 'FRI', date: 24, month: 'OCT', fullDate: 'FRI 24 OCT', selected: false },
+            { day: 'SAT', date: 25, month: 'OCT', fullDate: 'SAT 25 OCT', selected: true }, // Current default selected date
+            { day: 'SUN', date: 26, month: 'OCT', fullDate: 'SUN 26 OCT', selected: false },
+            { day: 'MON', date: 27, month: 'OCT', fullDate: 'MON 27 OCT', selected: false },
+            { day: 'TUE', date: 28, month: 'OCT', fullDate: 'TUE 28 OCT', selected: false },
+            { day: 'WED', date: 29, month: 'OCT', fullDate: 'WED 29 OCT', selected: false },
+        ];
+        
+        const mockFnB = [
+            { id: 'popcorn', name: 'Popcorn (Large)', price: 350, icon: '🍿' },
+            { id: 'samosa', name: 'Samosa (2 pcs)', price: 150, icon: '🥟' },
+            { id: 'puff', name: 'Veg Puff', price: 100, icon: '🥐' },
+            { id: 'coke', name: 'Soft Drink (Pepsi/Coke)', price: 180, icon: '🥤' },
+        ];
+
+        const ROWS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
+        const COLS = 10;
+        // --- UPDATED PRICE CONSTANTS (IN INR) ---
+        const BASE_SEAT_PRICE = 500; // Standard price: ₹500
+        const PREMIUM_ROWS = ['D', 'E'];
+        const PREMIUM_SURCHARGE = 250; // Premium price: ₹750 
+        // --- END UPDATED PRICE CONSTANTS ---
+
+        let appState = {
+            view: 'login', // 'login', 'movies', 'details', 'showtimes', 'seats', 'fnb', 'checkout', 'receipt', 'mood-selection', 'recommendation', 'history', 'private_theatre'
+            user: null,
+            selected: {
+                movie: null, // For standard booking
+                privateHall: null, // New: For private booking
+                showtime: null, 
+                seats: [], 
+                occupiedSeats: [], 
+                fnbItems: [], // New: [{ id: 'popcorn', quantity: 2, price: 700 }]
+                selectedDate: 'SAT 25 OCT', // Initial default date
+                totalPrice: 0, 
+                paymentMethod: 'credit', 
+                recommendation: null, // Holds { recommendedMovieId, recommendationReason }
+                isGroupBooking: false,
+                groupSize: 1, 
+            },
+            bookingId: null,
+            // New UI State
+            isRecommendationLoading: false,
+        };
+        
+        // --- UTILITY FUNCTIONS ---
+        
+        const showModal = (title, contentHTML) => {
+            document.getElementById('modal-title').textContent = title;
+            document.getElementById('modal-content').innerHTML = contentHTML;
+            document.getElementById('generic-modal').classList.remove('hidden');
+            document.getElementById('generic-modal').classList.add('flex');
+        };
+
+        const hideModal = () => {
+            document.getElementById('generic-modal').classList.add('hidden');
+            document.getElementById('generic-modal').classList.remove('flex');
+        };
+
+        document.getElementById('modal-close-btn').addEventListener('click', hideModal);
+
+        const getMovie = (id) => mockMovies.find(m => m.id === id);
+        const getPrivateHall = (id) => mockPrivateHalls.find(h => h.id === id);
+        const getShowtime = (id) => mockShowtimes.find(s => s.id === id);
+        const getFnBItem = (id) => mockFnB.find(f => f.id === id);
+
+        const calculatePrice = (seatId) => {
+            const row = seatId.charAt(0);
+            let price = BASE_SEAT_PRICE;
+            let type = 'Standard';
+            if (PREMIUM_ROWS.includes(row)) {
+                price += PREMIUM_SURCHARGE;
+                type = 'Premium';
+            }
+            return { price, type };
+        };
+
+        const calculateSeatsTotal = (seats) => {
+            return seats.reduce((sum, seatId) => sum + calculatePrice(seatId).price, 0);
+        }
+
+        const calculateFnBTotal = (fnbItems) => {
+            return fnbItems.reduce((sum, item) => sum + (item.price * item.quantity), 0);
+        }
+
+        const calculateGrandTotal = () => {
+             // For Private Theatre, the seats array holds a single string 'Hall ID + time' which serves as the price key
+            if (appState.selected.privateHall && appState.selected.seats.length > 0) {
+                // In private booking, 'seats' holds the hall/slot ID used for lookup, and price is basePrice.
+                return appState.selected.privateHall.basePrice + calculateFnBTotal(appState.selected.fnbItems);
+            }
+            // Standard booking
+            return calculateSeatsTotal(appState.selected.seats) + calculateFnBTotal(appState.selected.fnbItems);
+        }
+        
+        /**
+         * Calculates the final payable amount based on selected payment method and group size.
+         * @returns {number} The final price the current user has to pay.
+         */
+        const calculateFinalPayable = () => {
+            // Update totalPrice in appState to the current Grand Total
+            appState.selected.totalPrice = calculateGrandTotal();
+            
+            let total = appState.selected.totalPrice;
+            const { paymentMethod, isGroupBooking, groupSize } = appState.selected;
+            
+            // Split only applies if it's explicitly enabled for standard booking seats, 
+            // OR if it's a private booking where the base hall price is paid by the primary booker
+            if (paymentMethod === 'split' && isGroupBooking && groupSize > 1) {
+                return total / groupSize;
+            }
+            return total;
+        };
+
+        const formatCurrency = (amount) => {
+            // Display price rounded to the nearest integer
+            return `${CURRENCY_SYMBOL}${Math.round(amount)}`; 
+        }
+
+        const formatTimestamp = (timestamp) => {
+            if (timestamp && timestamp.toDate) {
+                const date = timestamp.toDate();
+                return date.toLocaleDateString('en-IN', {
+                    day: 'numeric', month: 'short', year: 'numeric',
+                    hour: '2-digit', minute: '2-digit', hour12: true
+                });
+            }
+            // Fallback for mock data (like in VS Code)
+            return new Date().toLocaleDateString('en-IN', {
+                day: 'numeric', month: 'short', year: 'numeric',
+                hour: '2-digit', minute: '2-digit', hour12: true
+            });
+        }
+
+
+        // --- GEMINI API INTEGRATION FOR MOVIE SUGGESTIONS (omitted for brevity, assume original logic is here) ---
+        const recommendMovieByMood = async (moodPrompt) => {
+             // --- FIX: Check if running locally (apiKey is empty) and return mock data ---
+            if (apiKey === "") {
+                console.log("Running in local/offline mode. Returning mock recommendation.");
+                
+                // Simple logic to mock a result based on keywords
+                const isAction = moodPrompt.toLowerCase().includes('action');
+                const isRomantic = moodPrompt.toLowerCase().includes('romantic');
+                const isHappy = moodPrompt.toLowerCase().includes('fun');
+
+                let movieId = '1';
+                let reason = "You picked an emotional mood, so 'Radhe Shyam' is your perfect dramatic match.";
+
+                if (isHappy) {
+                    movieId = '4'; // Darling (Action/Comedy/Romantic, fun)
+                    reason = "You feel joyful and energetic, and 'Darling' is an action/comedy tagged as light-hearted and fun, making it the perfect match for your mood.";
+                } else if (isAction) {
+                    movieId = '5'; // Salaar (Action/Crime/Dystopian)
+                    reason = "You want high energy and excitement, so 'Salaar' offers the intense action and crime drama you're looking for.";
+                } else if (isRomantic) {
+                    movieId = '2'; // Varsham (Action/Romantic)
+                    reason = "You want a connection, and 'Varsham' mixes intense action with a strong romantic storyline, perfect for a thrilling date night.";
+                }
+                
+                // Simulate network delay for a better user experience
+                await new Promise(resolve => setTimeout(resolve, 1000));
+                
+                return {
+                    recommendedMovieId: movieId,
+                    recommendationReason: reason,
+                };
+            }
+            // --- END OF FIX ---
+
+
+            const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
+            const movieDataString = JSON.stringify(mockMovies.map(m => ({
+                id: m.id,
+                title: m.title,
+                genre: m.genre,
+                description: m.description,
+                tags: m.tags.join(', ')
+            })));
+
+            const systemPrompt = `You are a movie recommendation engine for a cinema. The user has selected a mood and provided a list of movies. 
+            You MUST select exactly one movie from the list that best matches the user's mood/request.
+            The movie list is: ${movieDataString}. 
+            Your response MUST be a JSON object conforming to the provided schema. DO NOT include any text outside the JSON object.`;
+            
+            const userQuery = `${moodPrompt}. Recommend the best single movie ID from the list provided.`;
+
+            const payload = {
+                contents: [{ parts: [{ text: userQuery }] }],
+                systemInstruction: { parts: [{ text: systemPrompt }] },
+                generationConfig: {
+                    responseMimeType: "application/json",
+                    responseSchema: {
+                        type: "OBJECT",
+                        properties: {
+                            "recommendedMovieId": { "type": "STRING", "description": "The ID of the single best movie from the list that matches the mood." },
+                            "recommendationReason": { "type": "STRING", "description": "A brief, friendly sentence explaining why this movie was chosen for the mood." }
+                        },
+                        required: ["recommendedMovieId", "recommendationReason"]
+                    }
+                }
+            };
+
+            // Implement exponential backoff for retries
+            for (let attempt = 0; attempt < 3; attempt++) {
+                try {
+                    const response = await fetch(apiUrl, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+
+                    if (!response.ok) {
+                        throw new Error(`HTTP error! status: ${response.status}`);
+                    }
+
+                    const result = await response.json();
+                    
+                    const jsonText = result.candidates?.[0]?.content?.parts?.[0]?.text;
+                    if (jsonText) {
+                        return JSON.parse(jsonText);
+                    }
+                    
+                    throw new Error("Invalid response structure from API.");
+
+                } catch (error) {
+                    console.error(`Attempt ${attempt + 1}: Error calling Gemini API:`, error);
+                    if (attempt < 2) {
+                        await new Promise(res => setTimeout(res, Math.pow(2, attempt) * 1000)); // Exponential backoff
+                    } else {
+                        // This is the error handler for live API calls
+                        showModal('Recommendation Failed', 'We could not get a recommendation right now. Please select a movie manually.');
+                        return null;
+                    }
+                }
+            }
+            return null;
+        };
+
+
+        // --- FIREBASE AND BOOKING LOGIC ---
+        
+        const BOOKINGS_PATH = `/artifacts/${appId}/public/data/cinema_bookings`;
+        
+        // 1. Fetch Occupied Seats for a specific showtime (Used for both standard seats and private halls)
+        const fetchOccupiedSeats = async (showtimeId) => {
+            if (!db || !showtimeId) {
+                // Return mock occupied data if DB is not available
+                const demoOccupied = showtimeId === '1-0' ? ['E4', 'E5', 'F6'] : ['B2', 'B3'];
+                console.log("Using mock occupied data for offline mode.");
+                
+                // For private halls, we mock occupancy by hall ID + time slot.
+                if (showtimeId === 'P2-2000') return ['Occupied']; // Mocking hall P2 slot 8:00 PM as booked
+                
+                return Array.from(new Set(demoOccupied));
+            }
+
+            const q = query(
+                collection(db, BOOKINGS_PATH),
+                where('showtimeId', '==', showtimeId)
+            );
+
+            try {
+                const snapshot = await getDocs(q);
+                let occupied = [];
+                snapshot.forEach(doc => {
+                    const data = doc.data();
+                    if (Array.isArray(data.seats)) {
+                        occupied = occupied.concat(data.seats);
+                    }
+                });
+                
+                // Add fixed mock occupancy for demo
+                if (showtimeId === '1-0') occupied = occupied.concat(['E4', 'E5', 'F6']);
+                if (showtimeId === 'P2-2000' && snapshot.empty) occupied.push('Occupied');
+
+                return Array.from(new Set(occupied)); 
+            } catch (error) {
+                console.error("Error fetching occupied seats from Firestore:", error);
+                // Return a mock error list if DB fails
+                return ['D1', 'D10', 'E5', 'F5']; 
+            }
+        };
+        
+        // 2. Finalize the Booking: Save to Firestore after successful (simulated) payment
+        const finalizeAndSaveBooking = async () => {
+            const { movie, privateHall, showtime, seats, fnbItems, isGroupBooking, groupSize, paymentMethod } = appState.selected;
+            
+            // Check if it's a standard movie booking or a private hall booking
+            const isPrivateBooking = !!privateHall;
+            const bookingType = isPrivateBooking ? 'Private Hall' : 'Standard Movie';
+
+            if (!showtime || seats.length === 0) {
+                showModal('Booking Error', `Missing required details for ${bookingType} booking. Please check your selection.`);
+                return false;
+            }
+
+            const total = calculateGrandTotal();
+            const payable = calculateFinalPayable();
+
+            // Check for Firebase readiness/connection before attempting to save
+            if (!db || !userId) {
+                console.warn("Firestore not initialized or user not authenticated. Skipping database save, but marking as successful for demo purposes.");
+                appState.bookingId = 'MOCK-' + Math.random().toString(36).substring(2, 10).toUpperCase();
+                return true; // Return true to force success in local environment
+            }
+
+            try {
+                const docRef = await addDoc(collection(db, BOOKINGS_PATH), {
+                    bookingType: bookingType,
+                    movieId: isPrivateBooking ? null : movie.id,
+                    privateHallId: isPrivateBooking ? privateHall.id : null,
+                    hallName: showtime.theater,
+                    showtimeId: showtime.id,
+                    seats: seats, // Seats for standard, [Hall Slot ID] for private
+                    fnbItems: fnbItems,
+                    totalPrice: parseFloat(total.toFixed(2)),
+                    userPayable: parseFloat(payable.toFixed(2)),
+                    userId: userId,
+                    timestamp: serverTimestamp(),
+                    paymentMethod: paymentMethod,
+                    isGroupBooking: isGroupBooking,
+                    groupSize: isGroupBooking ? groupSize : 1,
+                });
+                appState.bookingId = docRef.id;
+                return true;
+            } catch (error) {
+                console.error("Error saving booking:", error);
+                showModal('Transaction Failed', `We could not complete your ${bookingType} booking due to a database error. Please try again.`);
+                return false;
+            }
+        };
+
+        // --- APP STATE CONTROLLER ---
+
+        const changeView = async (newView) => {
+            // Reset booking-specific state when moving away from a primary booking flow
+            if (newView === 'movies' || newView === 'private_theatre') {
+                appState.selected.movie = null;
+                appState.selected.privateHall = null;
+                appState.selected.showtime = null;
+                appState.selected.seats = [];
+                appState.selected.fnbItems = [];
+                appState.selected.isGroupBooking = false;
+                appState.selected.groupSize = 1;
+            }
+            appState.view = newView;
+            await renderApp();
+            window.scrollTo(0, 0);
+        };
+        
+        const renderApp = async () => {
+            const container = document.getElementById('app-container');
+            container.innerHTML = '';
+            
+            // Toggle visibility of header buttons based on login state
+            const isLoggedIn = appState.view !== 'login';
+            document.getElementById('logout-btn').classList.toggle('hidden', !isLoggedIn);
+            document.getElementById('history-btn').classList.toggle('hidden', !isLoggedIn);
+
+
+            switch (appState.view) {
+                case 'login':
+                    renderLogin(container);
+                    break;
+                case 'movies':
+                    renderMovies(container); 
+                    break;
+                case 'mood-selection':
+                    renderMoodSelection(container);
+                    break;
+                case 'recommendation':
+                    renderRecommendation(container);
+                    break; 
+                case 'details': 
+                    renderDetails(container);
+                    break;
+                case 'showtimes':
+                    renderShowtimes(container);
+                    break;
+                case 'private_theatre':
+                    await renderPrivateTheatre(container);
+                    break;
+                case 'seats':
+                    await renderSeats(container);
+                    break;
+                case 'fnb':
+                    renderFnB(container); // New F&B view
+                    break;
+                case 'checkout':
+                    renderCheckout(container);
+                    break;
+                case 'receipt':
+                    renderReceipt(container);
+                    break;
+                case 'history':
+                    await renderHistory(container); 
+                    break;
+                default:
+                    renderLogin(container);
+            }
+        };
+
+        // --- VIEWS ---
+
+        function renderLogin(container) {
+            container.innerHTML = `
+                <div class="max-w-md mx-auto bg-white p-8 rounded-xl shadow-2xl mt-12">
+                    <h2 class="text-3xl font-extrabold text-indigo-700 mb-6 text-center">Welcome Back!</h2>
+                    <p class="text-gray-500 mb-8 text-center">Please enter your 10-digit Indian mobile number for OTP login.</p>
+                    
+                    <div id="login-form">
+                        <input type="tel" id="mobile-input" placeholder="Mobile Number (e.g., 9876543210)" 
+                                class="w-full p-3 border border-gray-300 rounded-lg focus:ring-indigo-500 focus:border-indigo-500 mb-4" maxlength="10">
+                        <button id="send-otp-btn" class="w-full bg-indigo-600 text-white font-bold py-3 rounded-lg hover:bg-indigo-700 transition duration-200 shadow-md">
+                            Send OTP
+                        </button>
+                    </div>
+
+                    <div id="otp-form" class="hidden">
+                        <p class="text-sm text-green-600 mb-3 text-center">OTP sent to your number (Simulated: '1234')</p>
+                        <input type="text" id="otp-input" placeholder="Enter 4-digit OTP (1234)" 
+                                class="w-full p-3 border border-gray-300 rounded-lg focus:ring-indigo-500 focus:border-indigo-500 mb-4" maxlength="4">
+                        <button id="verify-otp-btn" class="w-full bg-green-600 text-white font-bold py-3 rounded-lg hover:bg-green-700 transition duration-200 shadow-md">
+                            Verify & Continue
+                        </button>
+                    </div>
+
+                    <p id="login-message" class="mt-4 text-sm text-center min-h-[20px]"></p>
+                </div>
+            `;
+
+            const sendOtpBtn = document.getElementById('send-otp-btn');
+            const verifyOtpBtn = document.getElementById('verify-otp-btn');
+            const mobileInput = document.getElementById('mobile-input');
+            const loginMessage = document.getElementById('login-message');
+            
+            // Event listener to strip non-digits as the user types
+            mobileInput.addEventListener('input', (e) => {
+                // Remove any non-digit characters and trim to 10 digits
+                e.target.value = e.target.value.replace(/\D/g, '').slice(0, 10);
+            });
+
+            sendOtpBtn.addEventListener('click', () => {
+                const mobile = mobileInput.value.trim();
+                
+                // --- STRICT VALIDATION FOR 10-DIGIT INDIAN MOBILE ---
+                const validMobilePattern = /^[6-9]\d{9}$/;
+
+                if (mobile.length !== 10 || !validMobilePattern.test(mobile)) {
+                    loginMessage.textContent = 'Please enter a valid 10-digit Indian mobile number (must start with 6, 7, 8, or 9).';
+                    loginMessage.classList.add('text-red-500');
+                    return;
+                }
+                // --- END VALIDATION ---
+                
+                loginMessage.classList.remove('text-red-500');
+                document.getElementById('login-form').classList.add('hidden');
+                document.getElementById('otp-form').classList.remove('hidden');
+                loginMessage.textContent = '';
+            });
+
+            verifyOtpBtn.addEventListener('click', () => {
+                const otp = document.getElementById('otp-input').value.trim();
+                if (otp === '1234') { // Mock OTP check
+                    loginMessage.textContent = 'Verification successful! Loading movies...';
+                    loginMessage.classList.remove('text-red-500');
+                    loginMessage.classList.add('text-indigo-500');
+                    
+                    // Proceed to movies after a short delay
+                    setTimeout(() => changeView('movies'), 1000);
+                } else {
+                    loginMessage.textContent = 'Invalid OTP. Please try again.';
+                    loginMessage.classList.add('text-red-500');
+                }
+            });
+        }
+
+        // NEWLY ADDED: Mood selection view function
+        function renderMoodSelection(container) {
+            const isLoading = appState.isRecommendationLoading;
+
+            container.innerHTML = `
+                <button onclick="changeView('movies')" class="text-indigo-500 hover:text-indigo-700 flex items-center mb-6">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18" /></svg>
+                    Back to All Movies
+                </button>
+                <div class="max-w-4xl mx-auto bg-white p-8 rounded-xl shadow-2xl">
+                    <h2 class="text-3xl font-extrabold text-indigo-700 mb-2 text-center">What's Your Mood?</h2>
+                    <p class="text-gray-500 mb-8 text-center">We'll find the perfect film for you from our current listings.</p>
+                    
+                    <div id="mood-grid" class="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6 ${isLoading ? 'opacity-50 pointer-events-none' : ''}">
+                        ${MOODS.map(mood => `
+                            <button data-mood-prompt="${mood.prompt}" 
+                                    class="mood-select-btn mood-card flex flex-col items-center justify-center p-4 h-36 rounded-xl shadow-md border-b-4 border-${mood.color} bg-white hover:bg-gray-50 transition duration-150">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8 text-${mood.color} mb-2" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="${mood.iconPath}" />
+                                </svg>
+                                <span class="text-sm font-bold text-gray-700">${mood.name.split(' ')[0]}</span>
+                                <span class="text-xs text-gray-500 mt-1">${mood.name.split(' ').slice(1).join(' ').replace(/[^\w\s]/gi, '')}</span>
+                            </button>
+                        `).join('')}
+                    </div>
+
+                    <div id="mood-loading-message" class="text-center text-indigo-600 mt-6 font-medium ${isLoading ? '' : 'hidden'}">
+                        <div class="flex items-center justify-center">
+                            <div class="loader mr-3"></div>
+                            Analyzing your mood and genres... please wait.
+                        </div>
+                    </div>
+                </div>
+            `;
+
+            document.querySelectorAll('.mood-select-btn').forEach(button => {
+                button.addEventListener('click', async (e) => {
+                    if (appState.isRecommendationLoading) return;
+
+                    const moodPrompt = e.currentTarget.getAttribute('data-mood-prompt');
+                    
+                    appState.isRecommendationLoading = true;
+                    await renderApp(); // Show loading state instantly
+                    
+                    const recommendation = await recommendMovieByMood(moodPrompt);
+                    
+                    appState.isRecommendationLoading = false;
+
+                    if (recommendation && recommendation.recommendedMovieId) {
+                        // Set the recommendation and go to the dedicated recommendation view
+                        appState.selected.recommendation = recommendation;
+                        appState.selected.movie = getMovie(recommendation.recommendedMovieId);
+                        changeView('recommendation'); // Navigates to the new dedicated page
+                    } else {
+                        // If failed, go back to the movie list
+                        changeView('movies');
+                    }
+                    
+                });
+            });
+        }
+        
+        // NEWLY ADDED: Recommendation result view function
+        function renderRecommendation(container) {
+            const { movie, recommendation } = appState.selected;
+
+            if (!movie || !recommendation) { 
+                changeView('mood-selection'); 
+                return; 
+            }
+
+            container.innerHTML = `
+                <div class="max-w-lg mx-auto bg-white p-8 rounded-xl shadow-2xl mt-8 border-t-8 border-pink-600 text-center">
+                    <div class="text-center mb-6">
+                        <!-- Stylized Icon - using a simple star to match the 'perfect match' tone -->
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-16 w-16 text-pink-500 mx-auto mb-3" viewBox="0 0 24 24" fill="currentColor">
+                            <path d="M12 .587l3.668 7.568 8.332 1.151-6.064 5.885 1.348 8.313L12 18.04l-7.284 3.864 1.348-8.313-6.064-5.885 8.332-1.151L12 .587z"/>
+                        </svg>
+                        <h2 class="text-3xl font-extrabold text-pink-700">Perfect Match!</h2>
+                    </div>
+
+                    <p class="text-gray-700 mb-8 px-4">
+                        ${recommendation.recommendationReason}
+                    </p>
+
+                    <!-- Compact Movie Card (Mocking the look of the image) -->
+                    <div class="flex items-center bg-gray-50 p-4 rounded-xl shadow-inner w-full mb-8 mx-auto max-w-sm border border-gray-200">
+                        <div class="h-16 w-12 bg-cover bg-center rounded-l-md mr-4 flex-shrink-0" style="background-color: #${movie.color};">
+                            <!-- Custom Label Box -->
+                            <div class="w-full h-full bg-opacity-70 text-white text-xs flex items-center justify-center font-bold">
+                                ${movie.title.split(' ')[0].toUpperCase()}
+                            </div>
+                        </div>
+                        <div class="flex-grow text-left">
+                            <p class="text-lg font-bold text-gray-800">${movie.title}</p>
+                            <p class="text-xs text-gray-600">${movie.genre} | ${movie.duration}</p>
+                            <div class="flex items-center text-sm font-medium text-gray-600 mt-1">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-yellow-500 mr-1" viewBox="0 0 20 20" fill="currentColor"><path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.817 2.045a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.817-2.045a1 1 0 00-1.175 0l-2.817 2.045c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.381-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" /></svg>
+                                ${movie.rating}
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="mt-6 flex gap-4">
+                        <button onclick="changeView('mood-selection')" class="flex-1 border border-gray-300 text-gray-700 font-bold py-3 rounded-lg hover:bg-gray-100 transition duration-150 shadow-md">
+                            Change Mood
+                        </button>
+                        <button onclick="changeView('details')" class="flex-1 bg-indigo-600 text-white font-bold py-3 rounded-lg hover:bg-indigo-700 transition duration-200 shadow-lg">
+                            View Details & Book
+                        </button>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderMovies(container) {
+            // Clears any previous inline recommendation state when navigating here naturally
+            appState.selected.recommendation = null; 
+
+            container.innerHTML = `
+                <button onclick="changeView('private_theatre')" class="w-full bg-red-600 text-white font-bold py-3 rounded-xl hover:bg-red-700 transition duration-200 shadow-lg mb-4 flex items-center justify-center">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.828 0l-4.243-4.243m10.606 0L13.414 12.05a1.998 1.998 0 00-2.828 0l-4.243 4.243m10.606 0H21M3 16.657h2.586a1.998 1.998 0 002.828 0l4.243-4.243m-10.606 0H3m10.606 0L16.899 9.95m-4.242 4.243L8.343 9.95m5.656 0l4.243 4.243M12 21v-4m0-12V3m0 8h.01M12 3h.01M12 21h.01" /></svg>
+                    Book a Private Theatre
+                </button>
+                <button id="suggest-mood-btn" class="w-full bg-pink-600 text-white font-bold py-3 rounded-xl hover:bg-pink-700 transition duration-200 shadow-lg mb-6 flex items-center justify-center">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M14.828 14.828a4 4 0 01-5.656 0M9 10h.01M15 10h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                    </svg>
+                    Suggest Movie by Mood
+                </button>
+                
+                <h2 class="text-xl font-bold text-gray-800 mb-4 border-t pt-4">All Movies</h2>
+                <div class="movie-scroll-container flex space-x-4 overflow-x-auto pb-4">
+                    ${mockMovies.map(movie => `
+                        <div data-movie-id="${movie.id}" class="movie-card flex-shrink-0 w-40 sm:w-48 bg-white rounded-xl shadow-lg hover:shadow-xl transition-shadow duration-300 overflow-hidden cursor-pointer movie-select-trigger">
+                            <div class="h-64 w-full bg-cover bg-center rounded-t-xl" style="background-image: url('https://placehold.co/192x288/${movie.color}/ffffff?text=${movie.title.split(' ')[0]}');">
+                                <!-- Image/Poster Placeholder -->
+                            </div>
+                            <div class="p-3">
+                                <h3 class="text-sm font-semibold text-gray-800 line-clamp-2">${movie.title}</h3>
+                                <p class="text-xs text-gray-500 line-clamp-1 mb-1">${movie.genre}</p>
+                                <div class="flex items-center text-xs font-medium text-gray-600">
+                                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-yellow-500 mr-1" viewBox="0 0 20 20" fill="currentColor"><path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.817 2.045a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.817-2.045a1 1 0 00-1.175 0l-2.817 2.045c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.381-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" /></svg>
+                                    ${movie.rating} (${movie.votes})
+                                </div>
+                            </div>
+                        </div>
+                    `).join('')}
+                </div>
+            `;
+            
+            // Handler for all movie cards
+            document.querySelectorAll('.movie-select-trigger').forEach(card => {
+                card.addEventListener('click', (e) => {
+                    const movieId = card.getAttribute('data-movie-id');
+                    appState.selected.movie = getMovie(movieId);
+                    changeView('details');
+                });
+            });
+
+            document.getElementById('suggest-mood-btn').addEventListener('click', () => {
+                changeView('mood-selection');
+            });
+        }
+
+        // UPDATED VIEW: Private Theatre Selection
+        async function renderPrivateTheatre(container) {
+            const selectedDate = appState.selected.selectedDate;
+
+            // 1. Filter private hall showtimes for the selected date
+            const hallsWithSlots = mockPrivateHalls.map(hall => {
+                const slots = mockShowtimes.filter(s => 
+                    s.movieId === hall.id && s.date === selectedDate
+                );
+                return { ...hall, slots };
+            });
+
+            container.innerHTML = `
+                <button onclick="changeView('movies')" class="text-indigo-500 hover:text-indigo-700 flex items-center mb-6">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18" /></svg>
+                    Back to Movies
+                </button>
+
+                <h2 class="text-3xl font-extrabold text-red-700 mb-2">Exclusive Private Bookings</h2>
+                <p class="text-gray-500 mb-6">Book an entire private hall for your friends and family.</p>
+
+                <!-- Date Selector (Reused from Showtimes) -->
+                <div class="bg-white rounded-xl shadow-lg mb-8 overflow-x-auto">
+                    <div class="flex border-b border-gray-200">
+                        ${mockDates.map(d => {
+                            const fullDate = `${d.day} ${d.date} ${d.month}`;
+                            const isActive = fullDate === selectedDate;
+                            const activeClass = isActive 
+                                ? 'bg-red-500 text-white shadow-inner font-bold' 
+                                : 'text-gray-700 hover:bg-gray-100';
+
+                            return `
+                                <button data-date-full="${fullDate}"
+                                    class="date-select-btn flex-shrink-0 w-16 p-3 text-center transition duration-150 border-r border-gray-200 ${activeClass}">
+                                    <div class="text-xs font-semibold">${d.day}</div>
+                                    <div class="text-xl font-extrabold">${d.date}</div>
+                                    <div class="text-xs font-semibold">${d.month}</div>
+                                </button>
+                            `;
+                        }).join('')}
+                    </div>
+                </div>
+
+                <div id="private-hall-list" class="space-y-6">
+                    ${hallsWithSlots.map(hall => `
+                        <div class="bg-white p-5 rounded-xl shadow-2xl border-l-8 border-red-500">
+                            <h3 class="text-2xl font-bold text-gray-800">${hall.name}</h3>
+                            <p class="text-sm text-gray-600 mb-3">Capacity: ${hall.capacity} guests | Base Price: ${formatCurrency(hall.basePrice)}</p>
+
+                            <div class="flex flex-wrap gap-2 text-sm text-gray-500 mb-4">
+                                ${hall.amenities.map(a => `<span class="bg-gray-100 px-2 py-0.5 rounded-full">${a}</span>`).join('')}
+                            </div>
+
+                            <h4 class="font-semibold text-gray-700 mb-2 border-t pt-3">Available Slots (${selectedDate})</h4>
+
+                            <div class="flex flex-wrap gap-3" data-hall-id="${hall.id}">
+                                ${hall.slots.length > 0 ? hall.slots.map(slot => `
+                                    <button data-hall-id="${hall.id}" data-slot-id="${slot.id}"
+                                        class="private-slot-btn bg-white border border-red-500 text-red-600 px-4 py-2 rounded-lg text-sm font-medium hover:bg-red-500 hover:text-white transition duration-150 shadow-sm">
+                                        ${slot.time} - BOOK ENTIRE HALL
+                                    </button>
+                                `).join('') : `<p class="text-gray-500 text-sm">No slots available on this date.</p>`}
+                            </div>
+                        </div>
+                    `).join('')}
+                </div>
+            `;
+
+            // Date Selector Logic
+            document.querySelectorAll('.date-select-btn').forEach(button => {
+                button.addEventListener('click', (e) => {
+                    const newDate = e.currentTarget.getAttribute('data-date-full');
+                    appState.selected.selectedDate = newDate;
+                    changeView('private_theatre'); // Re-render the private halls for the new date
+                });
+            });
+
+            // Private Slot Selection Logic
+            document.querySelectorAll('.private-slot-btn').forEach(button => {
+                button.addEventListener('click', async (e) => {
+                    const hallId = e.currentTarget.getAttribute('data-hall-id');
+                    const slotId = e.currentTarget.getAttribute('data-slot-id');
+                    
+                    const currentlyOccupied = await fetchOccupiedSeats(slotId);
+
+                    if (currentlyOccupied.includes('Occupied')) {
+                         showModal('Booking Conflict', 'This private hall slot has just been booked. Please choose another time or date.');
+                         changeView('private_theatre'); // Refresh the view
+                         return;
+                    }
+                    
+                    const hall = getPrivateHall(hallId);
+                    const slot = getShowtime(slotId);
+
+                    // Set booking state for private hall
+                    appState.selected.privateHall = hall;
+                    appState.selected.showtime = slot;
+                    appState.selected.seats = [`HALL:${hall.id}-${slot.time}`]; // Dummy seat to hold the slot/price info
+                    appState.selected.isGroupBooking = false; // Reset/force off group booking since the price is for the whole hall
+                    appState.selected.groupSize = 1;
+                    appState.selected.fnbItems = []; // Start fresh for F&B
+
+                    changeView('fnb'); // Skip the seat map and go straight to F&B/Checkout
+                });
+            });
+
+        }
+        
+        // Movie Details 
+        function renderDetails(container) {
+            const movie = appState.selected.movie;
+            if (!movie) { changeView('movies'); return; }
+            
+            // Set back button based on whether we came from a recommendation
+            const backView = appState.selected.recommendation ? 'recommendation' : 'movies';
+
+            container.innerHTML = `
+                <div class="flex flex-col sm:flex-row bg-white rounded-xl shadow-2xl p-6 mb-8">
+                    <!-- Movie Poster/Image -->
+                    <div class="flex-shrink-0 w-full sm:w-1/3 mb-4 sm:mb-0 sm:mr-6">
+                        <img src="https://placehold.co/192x288/${movie.color}/ffffff?text=${movie.title.split(' ')[0]}" alt="${movie.title} Poster" class="w-full h-auto rounded-xl shadow-lg">
+                    </div>
+
+                    <!-- Movie Info -->
+                    <div class="flex-grow">
+                        <button onclick="changeView('${backView}')" class="text-indigo-500 hover:text-indigo-700 flex items-center mb-4">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18" /></svg>
+                            Back to ${backView === 'recommendation' ? 'Recommendation' : 'Movies'}
+                        </button>
+                        <h2 class="text-3xl font-extrabold text-gray-800 mb-2">${movie.title}</h2>
+                        
+                        <div class="flex items-center mb-4 space-x-3">
+                            <div class="flex items-center text-sm font-semibold text-gray-700 bg-gray-100 px-3 py-1 rounded-full">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-yellow-500 mr-1" viewBox="0 0 20 20" fill="currentColor"><path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.817 2.045a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.817-2.045a1 1 0 00-1.175 0l-2.817 2.045c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.381-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" /></svg>
+                                ${movie.rating} (${movie.votes})
+                            </div>
+                            <button class="text-sm font-medium text-white bg-red-500 px-3 py-1 rounded-full hover:bg-red-600">
+                                Rate now
+                            </button>
+                        </div>
+
+                        <div class="flex flex-wrap items-center text-sm text-gray-600 space-x-2 mb-6">
+                            <span class="font-medium bg-gray-200 px-2 py-0.5 rounded-md">2D</span>
+                            <span class="font-medium bg-gray-200 px-2 py-0.5 rounded-md">Telugu</span>
+                            <span class="text-xl">&bull;</span>
+                            <span>${movie.duration}</span>
+                            <span class="text-xl">&bull;</span>
+                            <span>${movie.genre}</span>
+                            <span class="text-xl">&bull;</span>
+                            <span>${movie.releaseDate}</span>
+                        </div>
+                        
+                        <button id="book-tickets-btn" class="w-full sm:w-2/3 bg-pink-600 text-white font-bold py-3 rounded-lg hover:bg-pink-700 transition duration-200 shadow-lg">
+                            Book tickets
+                        </button>
+                        
+                        <h3 class="text-xl font-bold text-gray-800 mt-8 mb-3">About the movie</h3>
+                        <p class="text-gray-600">${movie.description}</p>
+                    </div>
+                </div>
+            `;
+            
+            document.getElementById('book-tickets-btn').addEventListener('click', () => {
+                changeView('showtimes');
+            });
+        }
+
+
+        // Showtimes
+        function renderShowtimes(container) {
+            const movie = appState.selected.movie;
+            if (!movie) { changeView('movies'); return; }
+            
+            // Clear recommendation when moving past details/showtimes
+            appState.selected.recommendation = null;
+
+            // 1. Filter showtimes by movie and selected date
+            const filteredTimes = mockShowtimes.filter(s => 
+                s.movieId === movie.id && s.date === appState.selected.selectedDate
+            );
+
+            // 2. Group showtimes by theater
+            const showtimesByTheater = filteredTimes.reduce((acc, current) => {
+                (acc[current.theater] = acc[current.theater] || []).push(current);
+                return acc;
+            }, {});
+
+            container.innerHTML = `
+                <div class="mb-6">
+                    <button onclick="changeView('details')" class="text-indigo-500 hover:text-indigo-700 flex items-center mb-4">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18" /></svg>
+                        Back to Details
+                    </button>
+                    <h2 class="text-2xl font-bold text-gray-800">${movie.title} (Telugu)</h2>
+                    <p class="text-gray-500 text-sm mb-4">Movie runtime: ${movie.duration} | ${movie.genre}</p>
+                </div>
+                
+                <!-- Date Selector -->
+                <div class="bg-white rounded-xl shadow-lg mb-8 overflow-x-auto">
+                    <div class="flex border-b border-gray-200">
+                        ${mockDates.map(d => {
+                            // Corrected the calculation of the full date string and conditional class 
+                            const fullDate = `${d.day} ${d.date} ${d.month}`;
+                            const isActive = fullDate === appState.selected.selectedDate;
+                            const activeClass = isActive 
+                                ? 'bg-red-500 text-white shadow-inner font-bold' 
+                                : 'text-gray-700 hover:bg-gray-100';
+
+                            return `
+                                <button data-date-full="${fullDate}"
+                                    class="date-select-btn flex-shrink-0 w-16 p-3 text-center transition duration-150 border-r border-gray-200 ${activeClass}">
+                                    <div class="text-xs font-semibold">${d.day}</div>
+                                    <div class="text-xl font-extrabold">${d.date}</div>
+                                    <div class="text-xs font-semibold">${d.month}</div>
+                                </button>
+                            `;
+                        }).join('')}
+                    </div>
+                    <div class="p-3 text-sm text-gray-500 flex items-center">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-yellow-500 mr-2" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clip-rule="evenodd" /></svg>
+                        Indicates subtitle language, if subtitles are available <a href="#" class="text-indigo-500 ml-1 hover:underline">Got it</a>
+                    </div>
+                </div>
+
+                <!-- Showtime Listings -->
+                <div id="showtime-list">
+                    ${Object.keys(showtimesByTheater).length > 0 ? Object.keys(showtimesByTheater).map(theaterName => `
+                        <div class="bg-white p-4 rounded-xl shadow-md mb-4 border-l-4 border-indigo-400">
+                            <div class="flex justify-between items-center mb-3">
+                                <h4 class="text-lg font-bold text-gray-800">${theaterName}</h4>
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-gray-400 cursor-pointer hover:text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z" /></svg>
+                            </div>
+                            
+                            <div class="flex flex-wrap gap-3">
+                                ${showtimesByTheater[theaterName].map(showtime => `
+                                    <button data-showtime-id="${showtime.id}" class="showtime-btn bg-white border border-green-500 text-green-600 px-4 py-2 rounded-lg text-sm font-medium hover:bg-green-500 hover:text-white transition duration-150 shadow-sm">
+                                        ${showtime.time} 
+                                        ${showtime.format ? `<span class="text-xs ml-1 opacity-70">(${showtime.format})</span>` : ''}
+                                    </button>
+                                `).join('')}
+                            </div>
+                            <p class="text-xs text-gray-500 mt-2">Non-cancellable</p>
+                        </div>
+                    `).join('') : `
+                        <div class="bg-yellow-50 p-4 rounded-xl text-center text-yellow-800">
+                            No showtimes available for the selected date. Please choose a different date.
+                        </div>
+                    `}
+                </div>
+            `;
+            
+            // Date Selector Logic
+            document.querySelectorAll('.date-select-btn').forEach(button => {
+                button.addEventListener('click', (e) => {
+                    const newDate = e.currentTarget.getAttribute('data-date-full');
+                    appState.selected.selectedDate = newDate;
+                    changeView('showtimes'); // Re-render the showtimes for the new date
+                });
+            });
+
+            // Showtime Button Logic
+            document.querySelectorAll('.showtime-btn').forEach(button => {
+                button.addEventListener('click', (e) => {
+                    const showtimeId = e.currentTarget.getAttribute('data-showtime-id');
+                    appState.selected.showtime = getShowtime(showtimeId);
+                    // Reset state before moving to seats/F&B
+                    appState.selected.seats = []; 
+                    appState.selected.fnbItems = []; // Reset F&B on new showtime selection
+                    appState.selected.totalPrice = 0;
+                    
+                    // Reset group booking state when starting a new booking
+                    appState.selected.isGroupBooking = false;
+                    appState.selected.groupSize = 1;
+                    appState.selected.privateHall = null; // Clear private hall state
+
+                    changeView('seats');
+                });
+            });
+        }
+
+        async function renderSeats(container) {
+            const { movie, showtime, seats: selectedSeats, isGroupBooking, groupSize } = appState.selected;
+            if (!movie || !showtime) { changeView('showtimes'); return; }
+
+            // 1. Fetch occupied seats before rendering
+            appState.selected.occupiedSeats = await fetchOccupiedSeats(showtime.id);
+            const occupiedSeats = appState.selected.occupiedSeats;
+            
+            // Determine maximum group size based on selected seats (or 1 if none selected)
+            const maxGroupSize = selectedSeats.length || 1;
+
+
+            const groupToggleHtml = `
+                <div class="mt-4 p-4 border border-indigo-200 bg-indigo-50 rounded-lg">
+                    <div class="flex items-center justify-between cursor-pointer" id="group-toggle-area">
+                        <div class="flex items-center">
+                            <input type="checkbox" id="group-booking-checkbox" 
+                                class="h-4 w-4 text-indigo-600 border-indigo-300 rounded focus:ring-indigo-500" 
+                                ${isGroupBooking ? 'checked' : ''}>
+                            <label for="group-booking-checkbox" class="ml-2 font-semibold text-indigo-700">Group Booking / Split Bill</label>
+                        </div>
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-indigo-600 transition-transform duration-200 ${isGroupBooking ? 'rotate-180' : ''}" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
+                    </div>
+
+                    <div id="group-size-area" class="mt-3 ${isGroupBooking ? '' : 'hidden'}">
+                        <label for="group-size-input" class="block text-sm font-medium text-indigo-700 mb-1">Number of people splitting the bill (including you):</label>
+                        <input type="number" id="group-size-input" value="${groupSize}" min="1" max="${maxGroupSize}" 
+                                class="w-full p-2 border border-indigo-300 rounded-lg focus:ring-indigo-500 focus:border-indigo-500">
+                        <p id="group-size-info" class="text-xs text-indigo-600 mt-1">
+                            Must be between 1 and ${maxGroupSize}. Current price per person: ${formatCurrency(calculateSeatsTotal(selectedSeats) / groupSize)}
+                        </p>
+                    </div>
+                </div>
+            `;
+
+            container.innerHTML = `
+                <button onclick="changeView('showtimes')" class="text-indigo-500 hover:text-indigo-700 flex items-center mb-4">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18" /></svg>
+                    Back to Showtimes
+                </button>
+                <div class="bg-white p-6 rounded-xl shadow-lg mb-6">
+                    <h2 class="text-2xl font-bold text-gray-800">${movie.title}</h2>
+                    <p class="text-indigo-600 font-semibold">${showtime.time} | ${showtime.theater}</p>
+                </div>
+                
+                <div class="bg-gray-800 p-6 rounded-xl shadow-2xl text-white">
+                    <div class="text-center mb-6 py-2 bg-gray-700 rounded-full font-mono tracking-widest text-sm">
+                        SCREEN
+                    </div>
+                    
+                    <div class="flex justify-center flex-col items-center">
+                        <div id="seat-map" class="grid gap-2" style="grid-template-columns: repeat(${COLS + 1}, 1fr);">
+                            <!-- Seats and row labels generated here by JS -->
+                        </div>
+                    </div>
+                </div>
+
+                <div class="bg-white p-6 rounded-xl shadow-lg mt-6 flex justify-between items-start flex-wrap flex-col">
+                    <!-- Legend -->
+                    <div class="flex space-x-4 text-sm font-medium flex-wrap gap-y-2">
+                        <div class="flex items-center"><span class="w-4 h-4 bg-gray-300 rounded-t-sm mr-2"></span> Standard (${formatCurrency(BASE_SEAT_PRICE)})</div>
+                        <div class="flex items-center"><span class="w-4 h-4 bg-yellow-400 rounded-t-sm mr-2"></span> Premium (${formatCurrency(BASE_SEAT_PRICE + PREMIUM_SURCHARGE)})</div>
+                        <div class="flex items-center"><span class="w-4 h-4 bg-red-500 rounded-t-sm mr-2"></span> Occupied</div>
+                        <div class="flex items-center"><span class="w-4 h-4 bg-indigo-600 rounded-t-sm mr-2"></span> Selected</div>
+                    </div>
+                    
+                    ${groupToggleHtml}
+
+                    <!-- Summary -->
+                    <div class="w-full text-right mt-4 pt-4 border-t">
+                        <p class="text-lg font-bold text-gray-800">Ticket Subtotal: <span id="total-price">${formatCurrency(calculateSeatsTotal(selectedSeats))}</span></p>
+                        <p class="text-sm text-gray-600">Seats: <span id="selected-seats-list" class="font-mono">None</span></p>
+                    </div>
+
+                    <button id="book-seats-btn" class="w-full bg-indigo-600 text-white font-bold py-3 rounded-lg hover:bg-indigo-700 transition duration-200 shadow-xl mt-4">
+                        Proceed to Food & Beverages
+                    </button>
+                </div>
+            `;
+            
+            const seatMapEl = document.getElementById('seat-map');
+            
+            // Generate Seat Map including row labels
+            for (let r = 0; r < ROWS.length; r++) {
+                const row = ROWS[r];
+                
+                // Add Row Label
+                seatMapEl.innerHTML += `<div class="text-gray-400 text-base font-bold text-right pr-2">${row}</div>`;
+
+                for (let c = 1; c <= COLS; c++) {
+                    const seatId = row + c;
+                    const isSelected = selectedSeats.includes(seatId);
+                    const isOccupied = occupiedSeats.includes(seatId);
+                    const isPremium = PREMIUM_ROWS.includes(row);
+                    const { price } = calculatePrice(seatId);
+
+                    let seatClass = 'seat w-7 h-7 rounded-t-lg flex items-center justify-center text-xs font-mono cursor-pointer border-b-4';
+                    
+                    if (isOccupied) {
+                        seatClass += ' bg-red-500 text-white cursor-not-allowed border-red-700 opacity-70';
+                    } else if (isSelected) {
+                        seatClass += ' bg-indigo-600 text-white border-indigo-800 scale-105';
+                    } else {
+                        seatClass += isPremium ? ' bg-yellow-400 hover:bg-yellow-500 border-yellow-600' : ' bg-gray-300 hover:bg-green-400 border-gray-400';
+                        seatClass += ' text-gray-800';
+                    }
+                    
+                    seatMapEl.innerHTML += `
+                        <div id="seat-${seatId}" class="${seatClass}" 
+                            data-seat-id="${seatId}" title="${seatId} - ${formatCurrency(price)}">
+                            ${c}
+                        </div>
+                    `;
+                }
+            }
+            
+            // Helper function to update the summary in this view
+            const updateSeatSummary = () => {
+                const listEl = document.getElementById('selected-seats-list');
+                const totalEl = document.getElementById('total-price');
+                const bookBtn = document.getElementById('book-seats-btn');
+                const groupSizeInfoEl = document.getElementById('group-size-info');
+
+                const total = calculateSeatsTotal(selectedSeats);
+                // Note: totalPrice is not updated here, only seat subtotal is displayed
+                
+                const maxGroupSize = selectedSeats.length || 1;
+
+                // Enforce group size constraints (min 1, max seats)
+                let currentGroupSize = appState.selected.groupSize;
+                if (currentGroupSize < 1) {
+                    currentGroupSize = 1;
+                } else if (currentGroupSize > maxGroupSize) {
+                    currentGroupSize = maxGroupSize;
+                }
+                appState.selected.groupSize = currentGroupSize;
+
+                // Update input element if it exists
+                const groupSizeInput = document.getElementById('group-size-input');
+                if(groupSizeInput) {
+                    groupSizeInput.value = currentGroupSize;
+                    groupSizeInput.max = maxGroupSize; // Update max attribute dynamically
+                }
+                
+                // If 0 seats are selected, turn off group booking
+                if (selectedSeats.length === 0) {
+                    appState.selected.isGroupBooking = false;
+                    appState.selected.groupSize = 1;
+                    const checkbox = document.getElementById('group-booking-checkbox');
+                    if (checkbox) checkbox.checked = false;
+                }
+                
+                // Update group size info text
+                if (groupSizeInfoEl && appState.selected.isGroupBooking && currentGroupSize > 0) {
+                     const pricePerPerson = (total / currentGroupSize);
+                     groupSizeInfoEl.innerHTML = `Must be between 1 and ${maxGroupSize}. **Current price per person: ${formatCurrency(pricePerPerson)}**`;
+                } else if (groupSizeInfoEl) {
+                     groupSizeInfoEl.textContent = `Must be between 1 and ${maxGroupSize}.`;
+                }
+
+
+                totalEl.textContent = formatCurrency(total);
+                listEl.textContent = selectedSeats.length === 0 ? 'None' : selectedSeats.join(', ');
+                bookBtn.textContent = selectedSeats.length === 0 ? 'Select Seats to Proceed' : `Proceed to Food & Beverages`;
+                bookBtn.disabled = selectedSeats.length === 0;
+                bookBtn.classList.toggle('opacity-50', selectedSeats.length === 0);
+            };
+
+            // Seat Toggle Logic
+            seatMapEl.addEventListener('click', (e) => {
+                const seatElement = e.target.closest('.seat');
+                const seatId = seatElement?.getAttribute('data-seat-id');
+
+                if (seatId && !occupiedSeats.includes(seatId)) {
+                    const index = selectedSeats.indexOf(seatId);
+                    if (index > -1) {
+                        selectedSeats.splice(index, 1);
+                    } else {
+                        selectedSeats.push(seatId);
+                    }
+                    updateSeatSummary(); // Update summary instantly
+                    // Force a full re-render for visual feedback (simpler than DOM manipulation)
+                    changeView('seats'); 
+                }
+            });
+            
+            // Group Booking Toggle Logic
+            const groupCheckbox = document.getElementById('group-booking-checkbox');
+            const groupSizeInput = document.getElementById('group-size-input');
+            const groupSizeArea = document.getElementById('group-size-area');
+
+            if (groupCheckbox) {
+                groupCheckbox.addEventListener('change', () => {
+                    appState.selected.isGroupBooking = groupCheckbox.checked;
+                    if (groupCheckbox.checked) {
+                        // When checking the box, set default group size to match seat count (max)
+                        appState.selected.groupSize = appState.selected.seats.length || 1;
+                        groupSizeArea.classList.remove('hidden');
+                    } else {
+                        appState.selected.groupSize = 1;
+                        groupSizeArea.classList.add('hidden');
+                    }
+                    // Re-render to update the input value, max attribute, and summary text
+                    changeView('seats'); 
+                });
+            }
+
+            if (groupSizeInput) {
+                groupSizeInput.addEventListener('input', (e) => {
+                    let size = parseInt(e.target.value) || 1;
+                    const maxSeats = appState.selected.seats.length;
+
+                    // Enforce constraints (min 1, max seats)
+                    size = Math.max(1, Math.min(size, maxSeats));
+                    
+                    appState.selected.groupSize = size;
+                    e.target.value = size; // Ensure the input reflects the constrained value
+
+                    // Only update summary here, no need for full changeView re-render on every input
+                    updateSeatSummary();
+                });
+            }
+
+            // Booking Button Logic (now leads to F&B page)
+            document.getElementById('book-seats-btn').addEventListener('click', async (e) => {
+                if (selectedSeats.length === 0) return;
+
+                e.target.disabled = true;
+                e.target.textContent = 'Checking availability...';
+
+                // Check for potential overlap immediately before moving to F&B
+                const currentlyOccupied = await fetchOccupiedSeats(showtime.id);
+                const overlap = selectedSeats.filter(seat => currentlyOccupied.includes(seat));
+                
+                if (overlap.length > 0) {
+                    showModal('Booking Conflict', `Seats ${overlap.join(', ')} were just booked! Please select new seats.`);
+                    // Re-enable button, re-render to update the map
+                    e.target.disabled = false;
+                    changeView('seats'); 
+                    return;
+                }
+                
+                // If no overlap, proceed to F&B
+                changeView('fnb');
+            });
+
+            updateSeatSummary();
+        }
+
+        // --- NEW VIEW: Food & Beverages ---
+        function renderFnB(container) {
+            const { movie, privateHall, showtime, seats, fnbItems } = appState.selected;
+            
+            const isPrivateBooking = !!privateHall;
+            
+            // Determine total price calculation for F&B page
+            const seatsSubtotal = isPrivateBooking ? privateHall.basePrice : calculateSeatsTotal(seats);
+            const fnbSubtotal = calculateFnBTotal(fnbItems);
+            const grandTotal = seatsSubtotal + fnbSubtotal;
+            
+            const backView = isPrivateBooking ? 'private_theatre' : 'seats';
+            const subtotalLabel = isPrivateBooking ? 'Hall Rental Price' : `Tickets Subtotal (${seats.length} seats)`;
+
+            container.innerHTML = `
+                <button onclick="changeView('${backView}')" class="text-indigo-500 hover:text-indigo-700 flex items-center mb-6">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18" /></svg>
+                    Back to ${isPrivateBooking ? 'Private Hall Selection' : 'Seats'}
+                </button>
+                <div class="grid md:grid-cols-3 gap-6">
+                    
+                    <!-- Left Column: F&B Selection -->
+                    <div class="md:col-span-2 bg-white p-6 rounded-xl shadow-2xl">
+                        <h2 class="text-2xl font-bold text-gray-800 mb-6 flex items-center">
+                            🍿 Add Food & Beverages 
+                        </h2>
+                        
+                        <div id="fnb-list" class="space-y-4">
+                            ${mockFnB.map(item => {
+                                const currentItem = fnbItems.find(i => i.id === item.id) || { quantity: 0 };
+                                const quantity = currentItem.quantity;
+
+                                return `
+                                    <div class="fnb-item flex items-center justify-between p-4 border border-gray-200 rounded-xl">
+                                        <div class="flex items-center">
+                                            <span class="text-2xl mr-4">${item.icon}</span>
+                                            <div>
+                                                <p class="font-semibold text-gray-800">${item.name}</p>
+                                                <p class="text-sm text-gray-500">${formatCurrency(item.price)} each</p>
+                                            </div>
+                                        </div>
+                                        
+                                        <div class="flex items-center space-x-3">
+                                            <button data-id="${item.id}" data-action="decrement"
+                                                    class="fnb-btn bg-red-100 text-red-600 w-8 h-8 rounded-full hover:bg-red-200 disabled:opacity-50"
+                                                    ${quantity === 0 ? 'disabled' : ''}>-</button>
+                                            <span id="quantity-${item.id}" class="w-4 text-center font-bold">${quantity}</span>
+                                            <button data-id="${item.id}" data-action="increment"
+                                                    class="fnb-btn bg-green-100 text-green-600 w-8 h-8 rounded-full hover:bg-green-200">+</button>
+                                        </div>
+                                    </div>
+                                `;
+                            }).join('')}
+                        </div>
+                    </div>
+                    
+                    <!-- Right Column: Summary -->
+                    <div class="md:col-span-1 bg-white p-6 rounded-xl shadow-lg h-min sticky top-20">
+                        <h3 class="text-xl font-bold text-gray-800 mb-4 border-b pb-2">Order Totals</h3>
+                        
+                        <div class="flex justify-between text-md mb-2">
+                            <span>${subtotalLabel}</span>
+                            <span class="font-semibold">${formatCurrency(seatsSubtotal)}</span>
+                        </div>
+                        <div class="flex justify-between text-md mb-4">
+                            <span>Food & Beverages</span>
+                            <span class="font-semibold" id="fnb-subtotal">${formatCurrency(fnbSubtotal)}</span>
+                        </div>
+                        
+                        <div class="flex justify-between items-center pt-4 border-t border-dashed border-indigo-300">
+                            <span class="text-xl font-extrabold text-gray-800">Grand Total</span>
+                            <span class="text-2xl font-extrabold text-indigo-600" id="grand-total">${formatCurrency(grandTotal)}</span>
+                        </div>
+                        
+                        <button id="fnb-proceed-btn" class="w-full bg-green-600 text-white font-bold py-3 rounded-lg hover:bg-green-700 transition duration-200 shadow-xl mt-6">
+                            Proceed to Payment
+                        </button>
+                        <button onclick="changeView('checkout')" class="w-full text-indigo-600 font-medium py-2 mt-2 hover:text-indigo-800">
+                            Skip & Go to Payment
+                        </button>
+                    </div>
+                </div>
+            `;
+            
+            const updateFnBSummary = () => {
+                const newFnBTotal = calculateFnBTotal(appState.selected.fnbItems);
+                const newGrandTotal = seatsSubtotal + newFnBTotal;
+
+                document.getElementById('fnb-subtotal').textContent = formatCurrency(newFnBTotal);
+                document.getElementById('grand-total').textContent = formatCurrency(newGrandTotal);
+                
+                // Update the button text with the final grand total
+                document.getElementById('fnb-proceed-btn').textContent = `Proceed to Payment (${formatCurrency(newGrandTotal)})`;
+            };
+
+            // F&B Quantity Handler
+            document.querySelectorAll('.fnb-btn').forEach(button => {
+                button.addEventListener('click', (e) => {
+                    const itemId = e.currentTarget.getAttribute('data-id');
+                    const action = e.currentTarget.getAttribute('data-action');
+                    const itemData = getFnBItem(itemId);
+
+                    let currentItemIndex = appState.selected.fnbItems.findIndex(i => i.id === itemId);
+                    let currentQuantity = currentItemIndex !== -1 ? appState.selected.fnbItems[currentItemIndex].quantity : 0;
+
+                    if (action === 'increment') {
+                        currentQuantity++;
+                    } else if (action === 'decrement' && currentQuantity > 0) {
+                        currentQuantity--;
+                    }
+                    
+                    // Update appState.selected.fnbItems array
+                    if (currentQuantity > 0) {
+                        if (currentItemIndex === -1) {
+                            appState.selected.fnbItems.push({ id: itemId, name: itemData.name, price: itemData.price, quantity: currentQuantity });
+                        } else {
+                            appState.selected.fnbItems[currentItemIndex].quantity = currentQuantity;
+                        }
+                    } else {
+                        // Remove item if quantity is zero
+                        if (currentItemIndex !== -1) {
+                            appState.selected.fnbItems.splice(currentItemIndex, 1);
+                        }
+                    }
+
+                    // Update UI elements instantly
+                    document.getElementById(`quantity-${itemId}`).textContent = currentQuantity;
+                    document.querySelector(`.fnb-item button[data-id="${itemId}"][data-action="decrement"]`).disabled = currentQuantity === 0;
+                    
+                    updateFnBSummary();
+                });
+            });
+            
+            // Proceed button now goes to checkout
+            document.getElementById('fnb-proceed-btn').addEventListener('click', () => {
+                // Ensure totalPrice state variable holds the grand total before navigating
+                calculateFinalPayable(); 
+                changeView('checkout');
+            });
+
+            // Initial summary update
+            updateFnBSummary();
+        }
+        // --- END NEW VIEW: Food & Beverages ---
+
+
+        // UPDATED VIEW: Checkout Page
+        function renderCheckout(container) {
+            // Recalculate payable just in case we jumped from F&B (which updates totalPrice)
+            const payable = calculateFinalPayable(); 
+
+            const { movie, privateHall, showtime, seats, fnbItems, totalPrice, paymentMethod, isGroupBooking, groupSize } = appState.selected;
+            
+            const isPrivateBooking = !!privateHall;
+            const subtotalLabel = isPrivateBooking ? 'Hall Rental Price' : `Tickets Subtotal (${seats.length} seats)`;
+            const seatsSubtotal = isPrivateBooking ? privateHall.basePrice : calculateSeatsTotal(seats);
+            const fnbSubtotal = calculateFnBTotal(fnbItems);
+
+            if (!showtime || seats.length === 0) { changeView(isPrivateBooking ? 'private_theatre' : 'seats'); return; }
+
+            
+            const numContactsNeeded = isGroupBooking && groupSize > 1 ? groupSize - 1 : 0; // Number of friends to invite
+
+            const paymentOptions = [
+                { id: 'credit', name: 'Credit Card', icon: 'M3 10a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1z', details: 'Visa, MasterCard, Amex' },
+                { id: 'debit', name: 'Debit Card', icon: 'M4 12H2a2 2 0 00-2 2v4a2 2 0 002 2h2a2 2 0 002-2v-4a2 2 0 00-2-2zM18 10a1 1 0 011-1h1a1 1 0 110 2h-1a1 1 0 01-1-1z', details: 'All major banks' },
+                { id: 'upi', name: 'UPI / Wallet', icon: 'M12 14l-4-4m0 0l-4 4m4-4v6', details: 'Google Pay, Paytm, PhonePe' }
+            ];
+            
+            if (isGroupBooking && groupSize > 1) {
+                 paymentOptions.unshift({ 
+                    id: 'split', 
+                    name: `Split Bill (${groupSize} people)`, 
+                    icon: 'M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m-1-4h14m-12 4v2a2 2 0 002 2h6a2 2 0 002-2v-2a2 2 0 00-2-2H7a2 2 0 00-2 2z', 
+                    details: `Your share: ${formatCurrency(payable)}`
+                });
+            }
+
+            // Determine if the card details section should be visible
+            const showCardInputs = paymentMethod === 'credit' || paymentMethod === 'debit';
+            const cardInputClass = showCardInputs ? '' : 'hidden';
+
+            // Determine if the contact details section should be visible
+            const showContactInputs = paymentMethod === 'split' && isGroupBooking && groupSize > 1;
+            const contactInputClass = showContactInputs ? '' : 'hidden'; 
+
+            // Generate Contact Inputs HTML
+            let contactInputsHtml = '';
+            if (showContactInputs) {
+                for (let i = 0; i < numContactsNeeded; i++) {
+                    contactInputsHtml += `
+                        <input type="tel" id="contact-${i}" placeholder="Friend ${i + 1} Mobile Number (8+ digits)" 
+                                class="w-full p-3 border border-gray-300 rounded-lg focus:ring-indigo-500 focus:border-indigo-500 mb-3 contact-input" maxlength="15" required>
+                    `;
+                }
+            }
+            
+            const fnbSummaryHtml = fnbItems.length > 0 ? `
+                <div class="flex justify-between text-sm text-gray-700 mb-2">
+                    <span>F&B Subtotal (${fnbItems.length} items)</span>
+                    <span class="font-semibold">${formatCurrency(fnbSubtotal)}</span>
+                </div>
+                ${fnbItems.map(item => `
+                    <p class="text-xs text-gray-500 ml-2">${item.quantity} x ${item.name}</p>
+                `).join('')}
+            ` : `
+                <p class="text-sm text-gray-500">No food or beverages selected.</p>
+            `;
+
+
+            container.innerHTML = `
+                <button onclick="changeView('fnb')" class="text-indigo-500 hover:text-indigo-700 flex items-center mb-6">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18" /></svg>
+                    Back to F&B Selection
+                </button>
+
+                <div class="grid md:grid-cols-3 gap-6">
+                    <!-- Left Column: Order Summary -->
+                    <div class="md:col-span-1 bg-white p-6 rounded-xl shadow-lg h-min sticky top-20">
+                        <h3 class="text-xl font-bold text-gray-800 mb-4 border-b pb-2">Order Summary</h3>
+                        <p class="text-lg font-semibold mb-2">${isPrivateBooking ? privateHall.name : movie.title}</p>
+                        <p class="text-sm text-gray-600 mb-4">${showtime.time}, ${showtime.date} at ${showtime.theater}</p>
+                        
+                        <div class="mt-2 pt-2 border-t">
+                            <div class="flex justify-between text-sm font-medium text-gray-700 mb-1">
+                                <span>${subtotalLabel}</span>
+                                <span class="font-semibold">${formatCurrency(seatsSubtotal)}</span>
+                            </div>
+                            
+                            <!-- F&B Summary -->
+                            ${fnbSummaryHtml}
+                        </div>
+
+                        <!-- Total Payable Block -->
+                        ${isGroupBooking && groupSize > 1 ? `
+                            <div class="mt-4 pt-4 border-t border-dashed">
+                                <p class="text-sm font-medium text-gray-700">Grand Total Value</p>
+                                <span class="text-lg font-bold text-gray-800 line-through">${formatCurrency(totalPrice)}</span>
+                            </div>
+                            <div class="flex justify-between items-center mt-2 pt-2 border-t border-dashed border-indigo-300">
+                                <span class="text-xl font-extrabold text-indigo-700">Your Share (${groupSize} people)</span>
+                                <span class="text-2xl font-extrabold text-indigo-600">${formatCurrency(payable)}</span>
+                            </div>
+                        ` : `
+                            <div class="flex justify-between items-center mt-6 pt-4 border-t border-dashed">
+                                <span class="text-xl font-extrabold text-gray-800">Grand Total Payable</span>
+                                <span class="text-2xl font-extrabold text-indigo-600">${formatCurrency(payable)}</span>
+                            </div>
+                        `}
+                    </div>
+
+                    <!-- Right Column: Payment Methods -->
+                    <div class="md:col-span-2 bg-white p-6 rounded-xl shadow-lg">
+                        <h3 class="text-2xl font-bold text-gray-800 mb-6">Select Payment Method</h3>
+                        
+                        <div id="payment-options" class="space-y-4 mb-8">
+                            ${paymentOptions.map(option => `
+                                <div data-method="${option.id}" 
+                                     class="payment-option-card flex items-center border border-gray-300 p-4 rounded-xl ${paymentMethod === option.id ? 'active' : ''}">
+                                    
+                                    <!-- Icon (simple SVG for mock) -->
+                                    <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-indigo-500 mr-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="${option.icon}" />
+                                    </svg>
+                                    
+                                    <div class="flex-grow">
+                                        <p class="font-semibold text-gray-800">${option.name}</p>
+                                        <p class="text-sm text-gray-500">${option.details}</p>
+                                    </div>
+                                    
+                                    <input type="radio" name="payment-method" id="method-${option.id}" value="${option.id}" 
+                                            class="form-radio h-5 w-5 text-indigo-600" ${paymentMethod === option.id ? 'checked' : ''}>
+                                </div>
+                            `).join('')}
+                        </div>
+                        
+                        <!-- CONTACT DETAILS FORM - Shown only for Split Bill (NEW) -->
+                        <div id="contact-details-section" class="${contactInputClass} p-4 mb-6 border border-yellow-200 rounded-xl bg-yellow-50 transition-all duration-300">
+                            <p class="text-gray-700 font-medium mb-3">
+                                Please enter the mobile numbers of the ${numContactsNeeded} friends you're sharing the bill with. 
+                                They will receive a payment link for their share.
+                            </p>
+                            <div id="contact-inputs-container">
+                                ${contactInputsHtml}
+                            </div>
+                        </div>
+
+                        <!-- CARD INPUT FORM - Shown only for Credit/Debit Card -->
+                        <div id="card-details-section" class="${cardInputClass} p-4 mb-6 border border-gray-200 rounded-xl bg-gray-50 transition-all duration-300">
+                            <p class="text-gray-700 font-medium mb-3">Please enter your credit/debit card number.</p>
+                            
+                            <input type="text" placeholder="Credit/debit card number" maxlength="19"
+                                    class="w-full p-3 border border-gray-300 rounded-lg focus:ring-indigo-500 focus:border-indigo-500 mb-4">
+                            
+                            <div class="flex gap-4 mb-4">
+                                <input type="text" placeholder="MM/YY" maxlength="5"
+                                        class="flex-1 p-3 border border-gray-300 rounded-lg focus:ring-indigo-500 focus:border-indigo-500">
+                                <input type="text" placeholder="CVV" maxlength="4"
+                                        class="w-1/3 p-3 border border-gray-300 rounded-lg focus:ring-indigo-500 focus:border-indigo-500">
+                            </div>
+
+                            <input type="text" placeholder="Card holder name" 
+                                    class="w-full p-3 border border-gray-300 rounded-lg focus:ring-indigo-500 focus:border-indigo-500 mb-4">
+
+                            <div class="flex items-start text-sm">
+                                <input type="checkbox" id="save-card-check" checked
+                                        class="mt-1 h-4 w-4 text-indigo-600 border-gray-300 rounded focus:ring-indigo-500">
+                                <label for="save-card-check" class="ml-2 text-gray-700">
+                                    Save your card as per the new RBI guidelines. 
+                                    <a href="#" class="text-indigo-600 hover:underline">Learn more</a>
+                                </label>
+                            </div>
+                        </div>
+                        
+                        <div class="p-4 bg-red-50 border border-red-200 rounded-lg text-sm text-red-800 mb-6">
+                            Note: This is a **simulated payment gateway**. No real card details will be processed or saved.
+                        </div>
+
+                        <button id="pay-now-btn" class="w-full bg-green-600 text-white font-bold py-4 rounded-lg text-lg hover:bg-green-700 transition duration-200 shadow-xl">
+                            Pay Now (${formatCurrency(payable)})
+                        </button>
+                    </div>
+                </div>
+            `;
+
+            const cardDetailsSection = document.getElementById('card-details-section');
+            const contactDetailsSection = document.getElementById('contact-details-section');
+
+            // Payment Selection Logic
+            document.querySelectorAll('.payment-option-card').forEach(card => {
+                card.addEventListener('click', (e) => {
+                    const method = e.currentTarget.getAttribute('data-method');
+                    appState.selected.paymentMethod = method;
+                    
+                    // Update visual state
+                    document.querySelectorAll('.payment-option-card').forEach(c => c.classList.remove('active'));
+                    e.currentTarget.classList.add('active');
+                    
+                    // Check the radio button
+                    document.getElementById(`method-${method}`).checked = true;
+
+                    // Toggle card inputs visibility
+                    const isCard = method === 'credit' || method === 'debit';
+                    cardDetailsSection.classList.toggle('hidden', !isCard);
+
+                    // Toggle contact inputs visibility
+                    const isSplit = method === 'split';
+                    contactDetailsSection.classList.toggle('hidden', !isSplit);
+                    
+                    // Re-render checkout to update payable amount if method changes (e.g., from Split to Credit)
+                    renderCheckout(container); 
+                });
+            });
+
+            // Pay Now Logic
+            document.getElementById('pay-now-btn').addEventListener('click', async (e) => {
+                const payButton = e.target;
+                const originalText = payButton.textContent;
+                
+                payButton.disabled = true;
+                payButton.textContent = 'Processing Payment...';
+
+                // --- START INPUT VALIDATION FOR SPLIT BILL CONTACTS ---
+                if (appState.selected.paymentMethod === 'split') {
+                    const contactInputs = document.querySelectorAll('#contact-details-section .contact-input');
+                    let isValid = true;
+                    contactInputs.forEach(input => {
+                        // Simple mock validation: Mobile number must be at least 8 digits long
+                        if (input.value.length < 8) { 
+                            isValid = false;
+                            input.classList.add('border-red-500'); // Highlight invalid fields
+                        } else {
+                            input.classList.remove('border-red-500');
+                        }
+                    });
+
+                    if (!isValid) {
+                        payButton.disabled = false;
+                        payButton.textContent = originalText;
+                        showModal('Split Bill Error', 'Please enter valid 8+ digit mobile numbers for all friends to send payment requests.');
+                        return;
+                    }
+                }
+                // --- END INPUT VALIDATION FOR SPLIT BILL CONTACTS ---
+
+
+                // --- START INPUT VALIDATION FOR CARD ---
+                if (appState.selected.paymentMethod === 'credit' || appState.selected.paymentMethod === 'debit') {
+                    // Simple mock validation for demonstration
+                    const inputs = cardDetailsSection.querySelectorAll('input[type="text"]');
+                    let isValid = true;
+                    inputs.forEach(input => {
+                        if (input.value.length < 3) { // Mock validation length
+                            isValid = false;
+                        }
+                    });
+
+                    if (!isValid) {
+                        payButton.disabled = false;
+                        payButton.textContent = originalText;
+                        showModal('Validation Error', 'Please enter complete card details to proceed with payment.');
+                        return;
+                    }
+                }
+                // --- END INPUT VALIDATION ---
+
+                // Simulate payment delay
+                await new Promise(resolve => setTimeout(resolve, 1500)); 
+
+                // 1. Finalize and Save Booking to Firestore
+                const success = await finalizeAndSaveBooking();
+                
+                if (success) {
+                    // 2. Navigate to receipt if booking was successful
+                    changeView('receipt');
+                } else {
+                    // 3. Re-enable button on failure and stay on checkout page
+                    payButton.disabled = false;
+                    payButton.textContent = originalText;
+                    showModal('Payment Failed', 'The payment transaction failed. Please try a different payment method.');
+                }
+            });
+            
+            // Re-apply visibility checks on initial render
+            const isCard = appState.selected.paymentMethod === 'credit' || appState.selected.paymentMethod === 'debit';
+            cardDetailsSection.classList.toggle('hidden', !isCard);
+            const isSplit = appState.selected.paymentMethod === 'split';
+            contactDetailsSection.classList.toggle('hidden', !isSplit);
+        }
+
+        function renderReceipt(container) {
+            const { movie, privateHall, showtime, seats, fnbItems, totalPrice, paymentMethod, isGroupBooking, groupSize } = appState.selected;
+            const payable = calculateFinalPayable();
+            
+            const isPrivateBooking = !!privateHall;
+            const subtotalLabel = isPrivateBooking ? 'Hall Rental Price' : `Ticket Subtotal`;
+            const mainBookingTitle = isPrivateBooking ? privateHall.name : movie.title;
+            const seatsDetail = isPrivateBooking ? `Capacity: ${privateHall.capacity} guests` : `${seats.length} seats (${seats.join(', ')})`;
+            
+            const seatsSubtotal = isPrivateBooking ? privateHall.basePrice : calculateSeatsTotal(seats);
+            const fnbSubtotal = calculateFnBTotal(fnbItems);
+
+            // Simple map of payment method IDs to display names
+            const paymentDisplay = {
+                'credit': 'Credit Card',
+                'debit': 'Debit Card',
+                'upi': 'UPI/Wallet',
+                'split': `Split Bill (${groupSize} users)`,
+            }[paymentMethod] || 'Unknown';
+            
+            const totalBookingValueHtml = isGroupBooking && paymentMethod === 'split' ? `
+                <div class="flex justify-between text-sm text-gray-500 mt-2">
+                    <span>Grand Total Value</span>
+                    <span class="font-semibold line-through">${formatCurrency(totalPrice)}</span>
+                </div>
+            ` : '';
+            
+            const fnbReceiptDetails = fnbItems.length > 0 ? `
+                <div class="flex justify-between text-sm text-gray-700 border-t border-gray-100 pt-2 mt-2">
+                    <span class="font-bold">F&B Subtotal</span>
+                    <span class="font-bold text-gray-800">${formatCurrency(fnbSubtotal)}</span>
+                </div>
+                ${fnbItems.map(item => `
+                    <p class="text-xs text-gray-500 ml-2"> &bull; ${item.quantity} x ${item.name} (${formatCurrency(item.price)} each)</p>
+                `).join('')}
+            ` : '';
+
+
+            container.innerHTML = `
+                <div class="max-w-xl mx-auto bg-white p-8 rounded-xl shadow-2xl mt-8 border-t-8 border-indigo-600 text-center">
+                    <div class="text-center mb-8">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-16 w-16 text-green-500 mx-auto mb-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                        </svg>
+                        <h2 class="text-3xl font-extrabold text-indigo-700">Booking Confirmed!</h2>
+                        
+                        <p class="text-gray-500 text-sm mt-1">Receipt ID: <span class="font-mono text-gray-700 font-semibold">${appState.bookingId || 'eF0dZz15q0kTElikHi00'}</span></p>
+                    </div>
+
+                    <!-- Receipt Details Table (Styled to match image) -->
+                    <div class="space-y-4 pt-4 mb-8 text-sm text-gray-600">
+                        <!-- Movie/Hall Name -->
+                        <div class="flex justify-between border-b border-gray-100 pb-2">
+                            <span class="text-gray-700">${isPrivateBooking ? 'Private Hall' : 'Movie'}</span>
+                            <span class="font-bold text-gray-800">${mainBookingTitle}</span>
+                        </div>
+                        <!-- Showtime -->
+                        <div class="flex justify-between border-b border-gray-100 pb-2">
+                            <span class="text-gray-700">Showtime</span>
+                            <span class="font-bold text-gray-800">${showtime.time}, ${showtime.date}</span>
+                        </div>
+                        <!-- Theater -->
+                        <div class="flex justify-between border-b border-gray-100 pb-2">
+                            <span class="text-gray-700">Location/Details</span>
+                            <span class="font-bold text-gray-800">${showtime.theater}</span>
+                        </div>
+                        <!-- Seats/Capacity -->
+                        <div class="flex justify-between border-b border-gray-100 pb-2">
+                            <span class="text-gray-700">${isPrivateBooking ? 'Max Capacity' : 'Seats Booked'}</span>
+                            <span class="font-bold text-indigo-600">${seatsDetail}</span>
+                        </div>
+                        <!-- Ticket Subtotal -->
+                         <div class="flex justify-between border-b border-gray-100 pb-2">
+                            <span class="text-gray-700">${subtotalLabel}</span>
+                            <span class="font-bold text-gray-800">${formatCurrency(seatsSubtotal)}</span>
+                        </div>
+                        
+                        <!-- F&B Details -->
+                        ${fnbReceiptDetails}
+                        
+                        <!-- Payment Method -->
+                        <div class="flex justify-between border-b border-gray-100 pb-2">
+                            <span class="text-gray-700">Payment Method</span>
+                            <span class="font-bold text-gray-800">${paymentDisplay}</span>
+                        </div>
+                    </div>
+                    
+                    <!-- Total Paid Section (Styled to match image) -->
+                    <div class="flex justify-between items-center py-4 border-t-2 border-dashed border-gray-200">
+                        <span class="text-xl font-extrabold text-gray-800">Total Paid</span>
+                        <span class="text-2xl font-extrabold text-green-600">${formatCurrency(payable)}</span>
+                    </div>
+
+                    <p class="text-xs text-center text-gray-400 mt-6">Your ticket QR code is ready in your account dashboard. Enjoy the show!</p>
+                    
+                    <button onclick="changeView('movies')" class="w-full mt-6 bg-indigo-600 text-white font-bold py-3 rounded-lg text-lg hover:bg-indigo-700 transition duration-150 shadow-lg">
+                        Book Another Movie
+                    </button>
+                </div>
+            `;
+        }
+        
+        // --- NEW VIEW: ORDER HISTORY ---
+        async function renderHistory(container) {
+            // Check 1: Display basic structure and loading message immediately
+            container.innerHTML = `
+                <button onclick="changeView('movies')" class="text-indigo-500 hover:text-indigo-700 flex items-center mb-6">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18" /></svg>
+                    Back to Movies
+                </button>
+                <h2 class="text-3xl font-extrabold text-gray-800 mb-6">Your Order History</h2>
+                <div id="history-list" class="space-y-4">
+                    <div class="flex justify-center items-center h-24 text-gray-500" id="history-loading">
+                        <div class="loader mr-3"></div> Loading authentication and history...
+                    </div>
+                </div>
+            `;
+            
+            const historyListEl = document.getElementById('history-list');
+            const loadingEl = document.getElementById('history-loading');
+
+            // --- FIX: Implement a short wait for Firebase Auth to ensure userId is populated ---
+            // Give Firebase a moment (up to 1.5s) to complete anonymous sign-in in local contexts.
+            let attempts = 0;
+            const MAX_ATTEMPTS = 30; // Max 1.5 seconds wait
+            while (!userId && attempts < MAX_ATTEMPTS) {
+                await new Promise(resolve => setTimeout(resolve, 50));
+                attempts++;
+            }
+            
+            // Check 2: If userId is STILL null, assume local mode or severe auth failure.
+            if (!userId) {
+                loadingEl.innerHTML = `<div class="p-4 bg-yellow-100 text-yellow-800 rounded-lg text-center">
+                    Cannot access database in local file mode. Showing mock history.
+                </div>`;
+                // Fallback for local testing (no live Firebase/DB connection)
+                setTimeout(() => {
+                    loadingEl.classList.add('hidden');
+                    // Mock data structure matching a typical Firestore query result
+                    const mockHistory = [
+                        { id: 'MOCK-1', movieId: '1', bookingType: 'Standard Movie', seats: ['A1', 'A2'], fnbItems: [{ id: 'popcorn', quantity: 1, price: 350 }], userPayable: 1350, totalPrice: 1350, timestamp: { toDate: () => new Date(Date.now() - 86400000) }, paymentMethod: 'credit', isGroupBooking: false, showtimeId: '1-0' },
+                        { id: 'MOCK-2', privateHallId: 'P2', hallName: 'The Velvet Screen', bookingType: 'Private Hall', seats: ['HALL:P2-2000'], fnbItems: [{ id: 'samosa', quantity: 2, price: 150 }], userPayable: 5300, totalPrice: 5300, timestamp: { toDate: () => new Date(Date.now() - 3600000) }, paymentMethod: 'credit', isGroupBooking: false, showtimeId: 'P2-2000' },
+                    ];
+                    
+                    historyListEl.innerHTML = renderHistoryCards(mockHistory);
+                 }, 1500);
+                 return;
+            }
+
+            // Check 3: Live database query (only runs if userId is available)
+            if (!db) {
+                // If userId exists but DB is null (initialization error), fail gracefully
+                loadingEl.innerHTML = `<div class="p-4 bg-red-100 text-red-800 rounded-lg">Database initialization failed. Could not load history.</div>`;
+                return;
+            }
+            
+            try {
+                const q = query(
+                    collection(db, BOOKINGS_PATH),
+                    where('userId', '==', userId)
+                );
+                
+                const querySnapshot = await getDocs(q);
+                let historyData = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+
+                // Local sorting by timestamp in descending order (newest first)
+                historyData.sort((a, b) => {
+                    const timeA = a.timestamp && a.timestamp.toDate ? a.timestamp.toDate().getTime() : 0;
+                    const timeB = b.timestamp && b.timestamp.toDate ? b.timestamp.toDate().getTime() : 0;
+                    return timeB - timeA;
+                });
+                
+                loadingEl.classList.add('hidden');
+                historyListEl.innerHTML = renderHistoryCards(historyData);
+                
+            } catch (error) {
+                console.error("Error fetching order history:", error);
+                loadingEl.innerHTML = `<div class="p-4 bg-red-100 text-red-800 rounded-lg">Failed to load history: ${error.message}</div>`;
+            }
+        }
+        
+        function renderHistoryCards(historyData) {
+            if (historyData.length === 0) {
+                return `<div class="p-8 bg-white rounded-xl text-center text-gray-500 shadow-md">You haven't made any bookings yet.</div>`;
+            }
+            
+            return historyData.map(booking => {
+                const isPrivateBooking = booking.bookingType === 'Private Hall';
+                const mainTitle = isPrivateBooking ? booking.hallName : (getMovie(booking.movieId)?.title || 'Unknown Movie');
+                const detailSeats = isPrivateBooking ? 'Hall Booked' : `${booking.seats.length} Seats`;
+
+                const isSplit = booking.isGroupBooking && booking.groupSize > 1;
+                const fnbSubtotal = calculateFnBTotal(booking.fnbItems || []);
+                const seatsSubtotal = booking.totalPrice - fnbSubtotal;
+                
+                return `
+                    <div class="bg-white p-5 rounded-xl shadow-lg border-l-4 border-indigo-500 hover:shadow-xl transition-shadow duration-200">
+                        <div class="flex justify-between items-start border-b pb-3 mb-3">
+                            <div class="flex flex-col text-left">
+                                <span class="text-lg font-bold text-indigo-700">${mainTitle}</span>
+                                <span class="text-xs text-gray-500 font-mono">ID: ${booking.id}</span>
+                            </div>
+                            <span class="text-sm font-medium text-gray-700 whitespace-nowrap">${formatTimestamp(booking.timestamp)}</span>
+                        </div>
+                        
+                        <div class="grid grid-cols-2 gap-y-2 text-sm">
+                            <div class="text-gray-600">${isPrivateBooking ? 'Booking Type:' : 'Seats Booked:'}</div>
+                            <div class="font-bold text-right text-gray-800">${detailSeats}</div>
+
+                            <div class="text-gray-600">${isPrivateBooking ? 'Hall/Ticket Value:' : 'Ticket Subtotal:'}</div>
+                            <div class="font-bold text-right text-gray-800">${formatCurrency(seatsSubtotal)}</div>
+
+                            <div class="text-gray-600">F&B Total:</div>
+                            <div class="font-bold text-right text-gray-800">${formatCurrency(fnbSubtotal)}</div>
+
+                            <div class="text-gray-600">Payment Method:</div>
+                            <div class="font-bold text-right">${booking.paymentMethod === 'split' ? `Split Bill (${booking.groupSize})` : 'Full Payment'}</div>
+                            
+                            ${isSplit ? `
+                                <div class="text-gray-600">Total Booking Value:</div>
+                                <div class="font-bold text-right line-through text-gray-500">${formatCurrency(booking.totalPrice)}</div>
+                            ` : ''}
+
+                            <div class="text-lg font-extrabold text-gray-800">Paid:</div>
+                            <div class="text-xl font-extrabold text-green-600 text-right">${formatCurrency(booking.userPayable)}</div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        // --- FIREBASE INITIALIZATION ---
+
+        const initFirebase = async () => {
+            if (!firebaseConfig) {
+                console.error("Firebase configuration is missing.");
+                // return; // Allow app to run without DB, but console.error will show.
+            }
+
+            try {
+                setLogLevel('error'); // Only show errors in console
+                const app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+
+                // Authenticate User (needed for Firestore security rules)
+                if (initialAuthToken) {
+                    await signInWithCustomToken(auth, initialAuthToken);
+                } else {
+                    await signInAnonymously(auth);
+                }
+
+                onAuthStateChanged(auth, (user) => {
+                    if (user) {
+                        appState.user = user;
+                        userId = user.uid;
+                        console.log("Firebase Auth Ready. User ID:", userId);
+                    } else {
+                        console.log("User signed out or anonymous sign-in failed.");
+                    }
+                    // Start the app rendering once we confirm auth state
+                    renderApp(); 
+                });
+
+            } catch (error) {
+                console.error("Firebase Initialization Error:", error);
+                // Fallback to offline mode if Firebase fails to initialize
+                renderApp(); 
+            }
+        };
+
+        // --- Event Listeners and Initial Load ---
+        document.getElementById('logout-btn').addEventListener('click', () => {
+            // Note: In a real app, this would sign out. Here we just reset state.
+            appState.selected.movie = null;
+            appState.selected.privateHall = null; // Reset private hall state
+            appState.selected.showtime = null;
+            appState.selected.seats = [];
+            appState.selected.fnbItems = []; // Reset F&B on logout
+            appState.selected.recommendation = null; // Clear recommendation on logout
+            changeView('login');
+        });
+
+        document.getElementById('history-btn').addEventListener('click', () => {
+             changeView('history');
+        });
+
+
+        window.onload = () => {
+            initFirebase();
+        };
+
+        // Expose function to global scope for button clicks in HTML
+        window.changeView = changeView;
+
+    </script>
+</body>
+</html>
